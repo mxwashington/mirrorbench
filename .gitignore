@@ -8,3 +8,7 @@ results/*/*
 .ipynb_checkpoints/
 .env
 __pycache__/
+
+# Local Claude Code files (per machine, never commit)
+.claude/settings.local.json
+CLAUDE.local.md
