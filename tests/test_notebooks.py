@@ -8,8 +8,11 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -18,6 +21,7 @@ import requests
 NB_DIR = Path(__file__).resolve().parent.parent / "notebooks"
 NOTEBOOKS = ["mirrorbench_v0_2_2.ipynb", "mirrorbench_followups_v0_2_2.ipynb"]
 REQUIREMENTS = NB_DIR / "requirements.txt"
+NBFORMAT_REQUIREMENTS = NB_DIR / "requirements-nbformat.txt"
 
 
 def code_cells(nb):
@@ -48,6 +52,15 @@ def run_install_cell(nb, cwd, calls):
         os.chdir(old)
 
 
+def locked_requirements(path):
+    """One string per requirement in a compiled lock, comments removed."""
+    return re.split(r"\n(?=\S)", re.sub(r"(?m)^\s*#.*\n?", "", path.read_text()).strip())
+
+
+def pinned_version(path, name):
+    return re.search(rf"(?m)^{name}==([^\s;\\]+)", path.read_text()).group(1)
+
+
 def pinned_digest(nb):
     found = re.findall(r'^\s*REQUIREMENTS_SHA256 = "([0-9a-f]*)"', install_cell(nb), flags=re.MULTILINE)
     return found[0] if len(found) == 1 else None
@@ -56,9 +69,8 @@ def pinned_digest(nb):
 class PinnedInstall(unittest.TestCase):
     def test_requirements_pin_every_package_with_a_hash(self):
         self.assertTrue(REQUIREMENTS.exists(), f"{REQUIREMENTS} is missing")
-        reqs = re.split(r"\n(?=\S)", re.sub(r"(?m)^\s*#.*\n?", "", REQUIREMENTS.read_text()).strip())
         names = set()
-        for r in reqs:
+        for r in locked_requirements(REQUIREMENTS):
             self.assertRegex(r, r"^[A-Za-z0-9_.-]+==[^\s;]+", f"not pinned with ==: {r.splitlines()[0]}")
             self.assertRegex(r, r"--hash=sha256:[0-9a-f]{64}", f"no sha256 hash: {r.splitlines()[0]}")
             names.add(r.split("==")[0].lower())
@@ -112,6 +124,47 @@ class PinnedInstall(unittest.TestCase):
 
     def test_absent_lock_is_refused(self):
         self.assert_refuses(lambda d: None)
+
+
+class NbformatPin(unittest.TestCase):
+    def test_every_package_is_pinned_with_a_hash(self):
+        names = set()
+        for r in locked_requirements(NBFORMAT_REQUIREMENTS):
+            self.assertRegex(r, r"^[A-Za-z0-9_.-]+==[^\s;]+", f"not pinned with ==: {r.splitlines()[0]}")
+            self.assertRegex(r, r"--hash=sha256:[0-9a-f]{64}", f"no sha256 hash: {r.splitlines()[0]}")
+            names.add(r.split("==")[0].lower())
+        self.assertIn("nbformat", names)
+
+    def test_readme_installs_nbformat_only_from_the_hashed_file(self):
+        readme = (NB_DIR.parent / "README.md").read_text()
+        self.assertNotRegex(readme, r"pip install nbformat")
+        self.assertIn("--require-hashes -r notebooks/requirements.txt -r notebooks/requirements-nbformat.txt", readme)
+
+
+class RequestsVersionWarning(unittest.TestCase):
+    def run_with_installed(self, nb, version):
+        """Run the install cell with a stub requests of the given version. Returns the warnings it raised."""
+        calls = []
+        with mock.patch.dict(sys.modules, {"requests": types.SimpleNamespace(__version__=version)}), \
+             mock.patch.object(subprocess, "run", lambda argv, **k: calls.append(list(argv))), \
+             warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            exec(install_cell(nb), {})  # noqa: S102  runs the notebook's own cell under stubs
+        self.assertEqual(calls, [], "pip was called")
+        return [str(w.message) for w in caught if "requests" in str(w.message)]
+
+    def test_other_version_warns(self):
+        for nb in NOTEBOOKS:
+            with self.subTest(nb=nb):
+                found = self.run_with_installed(nb, "2.0.0")
+                self.assertEqual(len(found), 1)
+                self.assertIn("2.0.0", found[0])
+                self.assertIn(pinned_version(REQUIREMENTS, "requests"), found[0])
+
+    def test_reviewed_version_is_silent(self):
+        for nb in NOTEBOOKS:
+            with self.subTest(nb=nb):
+                self.assertEqual(self.run_with_installed(nb, pinned_version(REQUIREMENTS, "requests")), [])
 
 
 class FakeResponse:

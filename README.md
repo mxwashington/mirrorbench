@@ -73,9 +73,9 @@ chance performance on each task reads as zero.
 
 ## Quickstart
 
-1. `pip install --require-hashes -r notebooks/requirements.txt`, then
-   `pip install nbformat`. The first command installs the reviewed, hashed
-   pin of `requests` (see "Updating the pinned install").
+1. `pip install --require-hashes -r notebooks/requirements.txt -r notebooks/requirements-nbformat.txt`.
+   This installs the reviewed, hashed pins of `requests` and `nbformat` (see
+   "Updating the pinned install").
 2. Set the `OPENROUTER_API_KEY` environment variable.
 3. Open `notebooks/mirrorbench_v0_2_2.ipynb`.
 4. Run it with `SMOKE_TEST = True` first.
@@ -96,14 +96,20 @@ installed, each notebook looks for that file at `./requirements.txt`, then
 uses it only if its SHA-256 matches `REQUIREMENTS_SHA256` in the install cell,
 and installs from it with `--require-hashes`. If no file matches, it refuses
 to start. It never installs an unpinned or unverified file. If `requests` is
-already installed, the notebooks use the installed version.
+already installed, the notebooks use the installed version and warn if it is
+not the reviewed one.
+
+`nbformat` is not imported by the notebooks, so it has its own hashed file,
+`notebooks/requirements-nbformat.txt`, which the notebooks never install from.
+To move it, edit `notebooks/requirements-nbformat.in` and recompile it with the
+command below, using the `requirements-nbformat` file names.
 
 To move to a new version:
 
 1. Review the release, then set the version in `notebooks/requirements.in`.
 2. From the repo root, recompile the hashed file:
    `uv pip compile notebooks/requirements.in --generate-hashes --universal --python-version 3.10 -o notebooks/requirements.txt`
-   When `requirements.txt` changes, update `REQUIREMENTS_SHA256` in the install cell of both notebooks to its new SHA-256 (`sha256sum notebooks/requirements.txt`).
+   When `requirements.txt` changes, update `REQUIREMENTS_SHA256` in the install cell of both notebooks to its new SHA-256 (`sha256sum notebooks/requirements.txt`). When the `requests` version changes, update `REVIEWED_REQUESTS_VERSION` in the same cells.
 3. Check it installs cleanly in a fresh virtual environment:
    `pip install --require-hashes -r notebooks/requirements.txt`
 4. Run the stub tests (no network, no paid calls):
